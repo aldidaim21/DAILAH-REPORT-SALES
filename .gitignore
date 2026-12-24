@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.vercel/
+.env*
+
+# data penjualan & hasil laporan jangan ikut ter-commit
+*.xlsx
+*.xls
+*.csv
+*.csv.gz
+laporan*.html
