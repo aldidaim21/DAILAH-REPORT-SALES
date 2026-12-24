@@ -129,6 +129,19 @@ async function check(r) {
   try { const d = (await r.json()).detail; if (typeof d === 'string') msg = d; } catch {}
   throw Object.assign(new Error(msg), {status: r.status});
 }
+// Koneksi HP sering putus sesaat: coba lagi 2x sebelum menyerah (semua endpoint aman diulang)
+async function post(url, body) {
+  for (let i = 0; ; i++) {
+    let r;
+    try { r = await fetch(url, {method: 'POST', body}); }
+    catch {
+      if (i === 2) throw new Error('Koneksi ke server terputus. Periksa sinyal internet lalu coba lagi.');
+      await new Promise(ok => setTimeout(ok, 1500 * (i + 1)));
+      continue;
+    }
+    return check(r);
+  }
+}
 function form(req, withParts) {
   const f = new FormData();
   if (withParts) {
@@ -140,7 +153,7 @@ function form(req, withParts) {
 }
 async function call(url, req, forceParts) {
   const id = S.ds && S.ds.id;
-  const send = parts => fetch(url, {method: 'POST', body: form({...req, id}, parts)}).then(check);
+  const send = parts => post(url, form({...req, id}, parts));
   if (forceParts || !id) return send(true);
   try { return await send(false); }
   catch (e) { if (e.status !== 409) throw e; return send(true); }   // instance baru: kirim ulang datanya
@@ -148,15 +161,18 @@ async function call(url, req, forceParts) {
 
 // ── Upload ──
 async function parseFile(file) {
-  let body = file, gz = false;
+  // Salin ke memori dulu: di Android, file dari Drive/WhatsApp bisa gagal bila dikirim langsung
+  let body, gz = false;
+  try { body = new Blob([await file.arrayBuffer()]); }
+  catch { throw new Error(`File '${file.name}' tidak bisa dibuka browser. Simpan dulu ke folder Download di HP, lalu pilih dari sana.`); }
   if (/\.(csv|txt|xls)$/i.test(file.name) && window.CompressionStream) {
-    body = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    body = await new Response(body.stream().pipeThrough(new CompressionStream('gzip'))).blob();
     gz = true;
   }
   if (body.size > LIMIT) throw new Error(`File '${file.name}' terlalu besar (${mb(body.size)}, batas 4,3 MB). Export per bulan lalu upload terpisah.`);
   const f = new FormData();
   f.append('file', body, 'upload'); f.append('name', file.name); f.append('gz', gz);
-  const parts = await (await check(await fetch('/api/parse', {method: 'POST', body: f}))).json();
+  const parts = await (await post('/api/parse', f)).json();
   const id = parts.map(p => p.blob).join('|');
   if (S.parts.some(p => p.src === id)) return;                       // file yang sama persis
   let name = file.name, n = 2;
