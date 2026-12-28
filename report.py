@@ -23,6 +23,7 @@ import pandas as pd
 from openpyxl.utils import column_index_from_string
 
 import dailah as core
+import rumus
 
 MONTHS = ["JANUARI", "FEBRUARI", "MARET", "APRIL", "MEI", "JUNI", "JULI", "AGUSTUS", "SEPTEMBER", "OKTOBER",
           "NOVEMBER", "DESEMBER"]
@@ -321,11 +322,12 @@ def render(ui, data, det, branch, month, excl, snap):
         ui.table(_weekly_table(weeks), "weekly")
         ui.note("Meal period dan sales menu dihitung sebelum diskon bill, jadi jumlahnya = Net Sales + diskon bill.")
     if writes:
+        rank = {"BERUBAH": 0, "baru": 1, "sama": 2}
         st = ["sama" if _same(x["old"], x["new"]) else "baru" if x["old"] in (None, "") else "BERUBAH" for x in writes]
         ui.h3(f"Sel yang diisi: {st.count('baru')} baru, {st.count('BERUBAH')} berubah, {st.count('sama')} sudah sama")
         ui.table(pd.DataFrame({"Sel": [x["addr"].replace("!", " ") for x in writes], "Keterangan": [x["what"] for x in writes],
                                "Isi sekarang": [x["old"] for x in writes], "Dari POS": [x["new"] for x in writes],
-                               "Status": st}, dtype=object), "writes")
+                               "Status": st}, dtype=object).sort_values("Status", key=lambda s: s.map(rank), kind="stable"), "writes")
     if len(data.checks):
         ui.h3("Cek isi file")
         ui.table(data.checks, "checks")
@@ -395,7 +397,35 @@ def _force_recalc(xml: str) -> str:
     raise ValueError("Struktur template tidak dikenali.")
 
 
+def _store_results(xml: str, res: dict) -> str:
+    """Simpan hasil rumus ke sel, supaya angka langsung tampil di pratinjau HP yang tidak menghitung rumus."""
+    def put(m):
+        ref = re.search(r'\sr="([A-Z]+\d+)"', m.group(1))
+        v = res.get(ref.group(1)) if ref else None
+        if v is None:
+            return m.group(0)
+        attrs = re.sub(r'\st="[^"]*"', "", m.group(1))
+        kind = ' t="b"' if isinstance(v, bool) else ' t="str"' if isinstance(v, str) else ""
+        text = escape(v) if isinstance(v, str) else repr(int(v) if isinstance(v, bool) else v)
+        return f"<c{attrs}{kind}>{m.group(2)}<v>{text}</v></c>"
+    return re.sub(r"<c\b([^>]*)(?<!/)>\s*(<f\b(?:[^>]*/>|[^>]*>[^<]*</f>))\s*</c>", put, xml)
+
+
 def fill(data: bytes, writes: list) -> bytes:
+    """Isi sel input, lalu hitung ulang semua rumus yang bergantung padanya."""
+    body = _write_cells(data, writes)
+    res, out = rumus.Book(body).results(), io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(body)) as zi, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zo:
+        paths = {p: n for n, p in _sheet_paths(zi).items()}
+        for item in zi.infolist():
+            b = zi.read(item.filename)
+            if item.filename in paths:
+                b = _store_results(b.decode("utf-8"), res.get(paths[item.filename], {})).encode("utf-8")
+            zo.writestr(item, b, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+def _write_cells(data: bytes, writes: list) -> bytes:
     by_sheet = {}
     for x in writes:
         sheet, ref = x["addr"].split("!")
@@ -409,7 +439,7 @@ def fill(data: bytes, writes: list) -> bytes:
                 xml = body.decode("utf-8")
                 for ref, v in by_sheet.get(paths[item.filename], []):
                     xml = _set_cell(xml, ref, v)
-                # buang hasil rumus lama: lebih baik kosong sampai Excel menghitung ulang daripada tampil angka basi
+                # buang hasil rumus lama; yang baru dihitung di fill()
                 xml = re.sub(r"(</f>|<f\b[^>]*/>)\s*<v>[^<]*</v>", r"\1", xml)
                 body = xml.encode("utf-8")
             elif item.filename == "xl/workbook.xml":

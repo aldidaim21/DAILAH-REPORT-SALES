@@ -895,7 +895,8 @@ def _dow(A, B, c, title, metric):
         if single:
             top3 = set(y.nlargest(3).index)
             colors = [col if d in top3 else "#BBBBBB" for d in y.index]
-        fig.add_trace(go.Bar(x=DAY_SHORT, y=y, name=lab, marker_color=colors, text=y if single else None,
+        fig.add_trace(go.Bar(x=DAY_SHORT, y=y, name=lab, marker_color=colors,
+                             text=[short_rp(x) if metric == "Revenue" else num(x) for x in y] if single else None,
                              textposition="outside", textfont=dict(size=9), customdata=DAY_ORDER_ID,
                              hovertemplate=f"{lab}<br>%{{customdata}}<br>{'Rp ' if metric == 'Revenue' else ''}%{{y:,.0f}}<extra></extra>"))
     if not fig.data:

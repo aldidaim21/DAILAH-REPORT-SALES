@@ -7,13 +7,14 @@ Upload laporan POS (Sales by Item + Summary Sales), dashboard langsung jadi. Fas
 | `app.py` | Server FastAPI (entrypoint Vercel) |
 | `dailah.py` | Baca file, hitung KPI, chart, laporan HTML/Excel, CLI |
 | `report.py` | Isi template Excel REPORT PERFORMANCE SALES OUTLET |
+| `rumus.py` | Hitung rumus template supaya hasilnya tampil tanpa Excel |
 | `templates/index.html` | Halaman dashboard |
 
 ## Isi report bulanan otomatis
 
 1. Upload template **REPORT PERFORMANCE SALES OUTLET** (.xlsx) dan semua file **Sales by Item** bulan itu (W1, W2, …) sekaligus.
 2. Buka tab **Isi Report**. Periksa peringatan, tabel "Sel yang diisi", dan "Cek isi file".
-3. Klik **Unduh report**. Buka di Excel, lalu klik *Enable Editing* supaya rumus dihitung ulang.
+3. Klik **Unduh report**. Hasil rumus sudah tersimpan di file, jadi angkanya langsung tampil di HP.
 
 - Bulan yang diisi mengikuti sel *Bulan Laporan* di sheet SUMMARY.
 - Minggu yang tidak di-upload tidak disentuh. Top 10 dan New Product hanya diisi bila semua minggu di report ada filenya.

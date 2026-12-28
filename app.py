@@ -195,7 +195,7 @@ def _index() -> str:
     # Tag <script> plotly.js diambil dari paket plotly supaya versinya selalu cocok dengan server
     tag = re.search(r"<script[^>]*\ssrc=[^>]*></script>", go.Figure().to_html(include_plotlyjs="cdn")).group(0)
     boot = {
-        "tabs": {**{k: v[0] for k, v in core.TABS.items()}, "report": "📄 Isi Report"},
+        "tabs": {"report": "📄 Isi Report", **{k: v[0] for k, v in core.TABS.items()}},
         "kpis": {k: v[0] for k, v in core.KPI_DEFS.items()}, "kpiHelp": core.KPI_HELP,
         "groups": core.GROUP_ORDER, "allBranch": core.ALL_BRANCH, "defaultBranch": core.DEFAULT_BRANCH,
         "plotConfig": core.PLOT_CONFIG, "cfg": Cfg().model_dump(),

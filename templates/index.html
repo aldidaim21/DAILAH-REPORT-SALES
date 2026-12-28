@@ -54,7 +54,57 @@ details.t{margin:0 0 16px;font-size:.88rem}
 details.t summary{cursor:pointer;padding:6px 0;color:#555}
 .copy{font-size:.8rem;padding:5px 10px;min-height:32px;margin-bottom:12px}
 #status{min-height:1.3em;margin:8px 0}
-@media(max-width:600px){main{padding:10px 10px 50px}.file{grid-template-columns:minmax(0,1fr) auto}.file .n{grid-column:1/-1}}
+.top{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9;background:#C44D00;color:#fff;border:0;border-radius:24px;padding:12px 18px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
+.btn.main{background:#C44D00;border-color:#C44D00;color:#fff;font-weight:700}
+.btn.main:hover{background:#A34000;color:#fff}
+.box .box{border-width:1px 0 0;border-radius:0;padding:12px 0 0}
+.pill{display:inline-block;border-radius:10px;padding:2px 9px;font-weight:700;font-size:.78rem;background:#E9ECF0;color:#444}
+.pill.BERUBAH{background:#FFE3CC;color:#8A3600}.pill.baru{background:#D8F1ED;color:#125E55}
+.tab-i{margin-right:5px}
+.touch,.more,.swipe{display:none}
+@media(hover:none){.touch{display:inline}.mouse{display:none}}
+@media(max-width:700px){
+  main{padding:8px 10px 90px}
+  h1{font-size:1.2rem;margin:4px 0 10px}
+  h3{font-size:1.1rem}
+  select,input[type=text],input[type=date],input[type=number]{font-size:16px;min-height:46px}  /* <16px membuat iPhone zoom sendiri */
+  .btn{min-height:46px}
+  .ck{min-height:44px;font-size:.95rem}
+  .muted,.note{font-size:.88rem}
+  .f,legend{font-size:.88rem}
+  .box{margin:8px 0}
+  .file{grid-template-columns:minmax(0,1fr) auto}.file .n{grid-column:1/-1}
+  #drop.small{padding:11px;border-radius:10px}#drop.small .muted,#drop.small br{display:none}
+  #status:empty{display:none}
+  #filters{grid-template-columns:1fr 1fr}#filters .ck{grid-column:1/-1}
+  #tabs{position:static;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;border:0;margin:12px 0}
+  #tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:60px;padding:8px 2px;font-size:.78rem;white-space:normal;line-height:1.15;border:1px solid #DDE1E6;border-radius:10px;background:#fff}
+  #tabs button[aria-selected=true]{background:#C44D00;border-color:#C44D00;color:#fff}
+  .tab-i{margin:0;font-size:1.25rem}
+  .btn.main{width:100%;min-height:52px}
+  .tw{max-height:none}
+  table{font-size:.88rem}
+  .tw.short tbody tr:nth-child(n+11){display:none}
+  .more{display:block;width:100%;margin:0 0 8px;font-weight:700;color:#C44D00}
+  .swipe.on{display:block;margin:0 0 4px}
+  /* kolom nama tetap terlihat saat tabel digeser */
+  .tw table:not(.cards) :is(th,td):nth-child(1),.tw table.m2 :is(th,td):nth-child(2){position:sticky;left:0;z-index:1;max-width:150px;overflow-wrap:break-word}
+  .tw table.m1 td:nth-child(1),.tw table.m2 td:nth-child(2){min-width:130px}
+  .tw table.m2 :is(th,td):nth-child(1){position:static}
+  .tw table:not(.cards) td:nth-child(1),.tw table.m2 td:nth-child(2){background:#fff;box-shadow:1px 0 0 #DDE1E6}
+  /* tabel lebar jadi kartu */
+  table.cards,table.cards tbody{display:block;background:none}
+  table.cards thead{display:none}
+  table.cards tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;background:#fff;border:1px solid #E6E8EC;border-radius:10px;padding:10px 12px;margin:0 0 8px}
+  table.cards td{border:0;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:.95rem}
+  table.cards td::before{content:attr(data-l);display:block;font-size:.76rem;color:#666}
+  table.cards.c5 td:nth-child(2){order:1;font-weight:700}
+  table.cards.c5 td:nth-child(5){order:2;text-align:right}
+  table.cards.c5 td:nth-child(3){order:3}
+  table.cards.c5 td:nth-child(4){order:4;font-weight:700}
+  table.cards.c5 td:nth-child(1){order:5;grid-column:1/-1;font-size:.8rem;color:#666}
+  table.cards.c5 :is(td:nth-child(1),td:nth-child(2),td:nth-child(5))::before{display:none}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -63,7 +113,7 @@ details.t summary{cursor:pointer;padding:6px 0;color:#555}
   <h1 id="title"></h1>
   <label id="drop">
     <input type="file" id="files" multiple accept=".xlsx,.xls,.csv,.gz">
-    📂 Tarik &amp; lepas semua file di sini, atau <b>pilih file</b><br>
+    <span id="dropText">📂 <span class="mouse">Tarik &amp; lepas semua file di sini, atau <b>pilih file</b></span><b class="touch">Ketuk untuk pilih file</b></span><br>
     <span class="muted">Sales by Item, Summary Sales, arsip .csv.gz, dan template REPORT PERFORMANCE (.xlsx). Boleh campur; jenis file dikenali otomatis.</span>
   </label>
   <div id="status" class="muted" role="status"></div>
@@ -80,7 +130,9 @@ details.t summary{cursor:pointer;padding:6px 0;color:#555}
       <div class="grid" id="filters"></div>
     </div>
     <details class="box">
-      <summary>⚙️ Pengaturan tampilan</summary>
+      <summary>⚙️ Pengaturan &amp; unduhan lain</summary>
+    <details class="box" style="margin-top:12px">
+      <summary>🎨 Pengaturan tampilan</summary>
       <div id="settings"></div>
     </details>
     <details class="box">
@@ -97,9 +149,11 @@ details.t summary{cursor:pointer;padding:6px 0;color:#555}
         <label class="ck"><input type="checkbox" id="offline"> Laporan HTML bisa dibuka offline (±5 MB)</label>
       </div>
     </details>
+    </details>
     <div id="tabs" role="tablist"></div>
     <div id="out" role="tabpanel"></div>
   </div>
+  <button type="button" class="top" id="top" hidden>↑ Menu</button>
 </main>
 
 <script>
@@ -117,6 +171,7 @@ function el(tag, props = {}, ...kids) {
   e.append(...kids);
   return e;
 }
+const MOBILE = matchMedia('(max-width:700px)');
 const status = t => { $('status').textContent = t || ''; };
 const fail = m => $('errors').append(el('div', {className: 'err'}, m));
 const mb = n => (n / 1048576).toLocaleString('id-ID', {maximumFractionDigits: 1}) + ' MB';
@@ -230,6 +285,7 @@ async function refreshDataset() {
     if (new Set(guess).size > 1 || guess.includes(BOOT.defaultBranch)) $('fileBox').open = true;
     syncCfg(); renderFiles(); renderFilters(); renderGroups();
     $('dash').hidden = false;
+    $('drop').classList.add('small'); $('dropText').replaceChildren('➕ ', el('b', {}, 'Tambah file'));
     loadTab();
   } catch (e) { if (seq === S.dsSeq) { status(''); $('dash').hidden = true; fail(e.message); } }
 }
@@ -316,15 +372,18 @@ function renderGroups() {
   $('groups').replaceChildren(...Object.entries(S.ds.categories).map(([cat, def]) =>
     field(cat, select(BOOT.groups.map(g => [g, g]), S.cfg.gmap[cat] || def, v => { S.cfg.gmap[cat] = v; loadTab(); }))));
 }
+const toTabs = () => scrollTo({top: $('tabs').getBoundingClientRect().top + scrollY - 8});
+$('top').addEventListener('click', toTabs);
+new IntersectionObserver(([e]) => { $('top').hidden = e.isIntersecting || e.boundingClientRect.top > 0 || $('dash').hidden; }).observe($('tabs'));
 function renderTabs() {
   const keys = Object.keys(BOOT.tabs);
   $('tabs').replaceChildren(...keys.map((k, i) => el('button', {type: 'button', role: 'tab', id: 'tab-' + k,
     'aria-selected': String(k === S.tab), 'aria-controls': 'out', tabIndex: k === S.tab ? 0 : -1,
-    onclick: () => { S.tab = k; renderTabs(); loadTab(); },
+    onclick: () => { S.tab = k; renderTabs(); loadTab(); if ($('tabs').getBoundingClientRect().top < 0) toTabs(); },
     onkeydown: e => {
       const d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
       if (d) { const n = keys[(i + d + keys.length) % keys.length]; $('tab-' + n).click(); $('tab-' + n).focus(); }
-    }}, BOOT.tabs[k])));
+    }}, el('span', {className: 'tab-i', 'aria-hidden': 'true'}, BOOT.tabs[k].split(' ')[0]), BOOT.tabs[k].split(' ').slice(1).join(' '))));
 }
 
 // ── Isi tab ──
@@ -362,12 +421,12 @@ function drawBlock(out, b) {
   else if (b.t === 'warn') out.append(el('div', {className: 'warn'}, b.text));
   else if (b.t === 'report') {
     if (b.template) out.append(
-      el('p', {}, el('button', {type: 'button', className: 'btn', disabled: !b.ready, onclick: e => download(e.target, 'report')}, '⬇️ Unduh report yang sudah terisi (.xlsx)')),
-      el('p', {className: 'note'}, 'Periksa tabel di bawah dulu. Saat file dibuka di Excel, klik "Enable Editing" supaya semua rumus dihitung ulang.'));
+      el('p', {}, el('button', {type: 'button', className: 'btn main', disabled: !b.ready, onclick: e => download(e.target, 'report')}, '⬇️ Unduh report yang sudah terisi (.xlsx)')),
+      el('p', {className: 'note'}, 'Periksa tabel di bawah dulu. File hasil unduhan bisa dibuka di HP dengan Excel atau Google Sheets.'));
     else out.append(el('p', {className: 'warn'}, '📄 Upload juga file REPORT PERFORMANCE SALES OUTLET (.xlsx) di kotak atas, lalu angka di bawah diisikan otomatis ke dalamnya.'));
   }
   else if (b.t === 'cards') { const d = el('div'); d.innerHTML = b.html; out.append(d); }
-  else if (b.t === 'table') out.append(...table(b.table));
+  else if (b.t === 'table') out.append(...table(b.table, b.key));
   else if (b.t === 'one') out.append(el('div', {className: 'grid'}, field(b.label, select(b.options.map(o => [o, o]), b.value,
     v => pick(b.key, b.options.find(o => String(o) === v))))));
   else if (b.t === 'multi') out.append(el('fieldset', {}, el('legend', {}, b.label), el('div', {className: 'checks'},
@@ -381,12 +440,41 @@ function drawBlock(out, b) {
     const d = el('div', {className: 'chart'});
     d.style.minHeight = (b.fig.layout.height || 360) + 'px';
     out.append(d);
-    if (window.Plotly) Plotly.newPlot(d, structuredClone(b.fig.data), structuredClone(b.fig.layout), BOOT.plotConfig);
+    if (window.Plotly) drawFig(d, b.fig);
     else d.append(el('p', {className: 'err'}, 'Chart gagal dimuat (cdn.plot.ly tidak bisa diakses).'));
     if (b.table) out.append(el('details', {className: 't'}, el('summary', {}, '📋 Tabel angka (copy ke Canva / Excel)'), ...table(b.table)));
   }
+  out.querySelectorAll('details.t:not([data-h])').forEach(d => { d.dataset.h = 1; d.addEventListener('toggle', () => swipeHint(d)); });
+  swipeHint(out);
 }
-function table(t) {
+if (window.Plotly) Plotly.register({moduleType: 'locale', name: 'id', dictionary: {}, format: {
+  days: ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'], shortDays: ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'],
+  months: ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'],
+  shortMonths: ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'], date: '%d/%m/%Y'}});
+async function drawFig(d, fig) {
+  const lay = structuredClone(fig.layout);
+  await Plotly.newPlot(d, structuredClone(fig.data), lay, {...BOOT.plotConfig, locale: 'id'});
+  // Sumbu angka: "20 jt", bukan "20M" (di Indonesia M = miliar)
+  const up = {}, full = d._fullLayout;
+  if (!full) return;
+  for (const k of Object.keys(full).filter(k => /^[xy]axis\d*$/.test(k))) {
+    const a = full[k];
+    if (MOBILE.matches && a.tickfont && (k[0] === 'y' || a.type === 'linear')) up[k + '.tickfont.size'] = Math.max(11, a.tickfont.size);
+    if (a.type !== 'linear' || a.tickmode === 'array' || !a.showticklabels || !a.range) continue;
+    const lo = Math.min(...a.range), hi = Math.max(...a.range);
+    if (hi - lo < 1000) continue;
+    const raw = (hi - lo) / (k[0] === 'x' && MOBILE.matches ? 4 : 5), p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find(x => x * p >= raw) * p;
+    const vals = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) vals.push(v);
+    const f = (v, u, s) => (v / u).toLocaleString('id-ID', {maximumFractionDigits: 2}) + s;
+    up[k + '.tickvals'] = vals;
+    up[k + '.ticktext'] = vals.map(v => Math.abs(v) >= 1e9 ? f(v, 1e9, ' M') : Math.abs(v) >= 1e6 ? f(v, 1e6, ' jt') : Math.abs(v) >= 1e3 ? f(v, 1e3, ' rb') : String(v));
+    up[k + '.tickmode'] = 'array';
+  }
+  if (d.isConnected && Object.keys(up).length) Plotly.relayout(d, up);
+}
+const swipeHint = root => root.querySelectorAll('.tw').forEach(t => t.previousElementSibling?.classList.toggle('on', t.scrollWidth > t.clientWidth + 4));
+const CARDS = {writes: 'cards c5', checks: 'cards c5', files: 'cards', recon: 'cards'};   // di HP tampil sebagai kartu
+function table(t, key) {
   const cell = v => typeof v === 'number' ? el('td', {className: 'r'}, v.toLocaleString('id-ID')) : el('td', {}, v ?? '');
   const btn = el('button', {type: 'button', className: 'btn copy', onclick: async () => {
     const tsv = [t.cols, ...t.rows].map(r => r.map(v => v ?? '').join('\t')).join('\n');
@@ -394,9 +482,20 @@ function table(t) {
     catch { btn.textContent = 'Gagal menyalin'; }
     setTimeout(() => { btn.textContent = 'Salin tabel'; }, 1800);
   }}, 'Salin tabel');
-  return [el('div', {className: 'tw'}, el('table', {},
+  const long = t.rows.length > 15, row = r => {
+    const tr = el('tr', {}, ...r.map(cell));
+    if (CARDS[key]) [...tr.children].forEach((td, i) => {
+      td.dataset.l = t.cols[i];
+      if (td.textContent === '') td.textContent = '–';
+      if (t.cols[i] === 'Status') td.replaceChildren(el('span', {className: 'pill ' + r[i]}, r[i]));
+    });
+    return tr;
+  };
+  const wrap = el('div', {className: long ? 'tw short' : 'tw'}, el('table', {className: CARDS[key] || (t.cols[1] === 'Menu' ? 'm2' : ['Menu', 'Kategori'].includes(t.cols[0]) ? 'm1' : '')},
     el('thead', {}, el('tr', {}, ...t.cols.map(c => el('th', {}, c)))),
-    el('tbody', {}, ...t.rows.map(r => el('tr', {}, ...r.map(cell)))))), btn];
+    el('tbody', {}, ...t.rows.map(row))));
+  const more = long ? [el('button', {type: 'button', className: 'btn more', onclick: e => { wrap.classList.remove('short'); e.target.remove(); }}, `Tampilkan semua (${t.rows.length} baris)`)] : [];
+  return [el('p', {className: 'note swipe'}, '↔ Geser tabel ke samping untuk melihat semua kolom'), wrap, ...more, btn];
 }
 
 // ── Unduh ──
