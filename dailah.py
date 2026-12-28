@@ -171,7 +171,9 @@ DETAIL_ALIASES = {
     "transaction date": "ts_raw", "item name": "item", "menu": "item", "category": "category",
     "item sold": "qty", "qty": "qty", "net sales": "sales", "nett sales": "sales",
     "discount bill": "disc_bill", "total": "total",
+    "void amount": "void", "discount item": "disc_item", "service": "service", "tax": "tax",
 }
+EXTRA = ["void", "disc_item", "service", "tax"]  # kolom tambahan; kosong (NaN) bila file/arsip tidak memuatnya
 SUMMARY_ALIASES = {
     "date": "date_raw", "item sales": "item_sales", "net sales": "net", "nett sales": "net",
     "gross sales": "gross", "average sales": "avg", "discount bill": "disc_bill",
@@ -226,7 +228,26 @@ def _meta(raw: pd.DataFrame, hdr: int) -> dict:
                 m = re.match(r"\s*cabang\s*:\s*(.+)", str(v), re.I)
                 if m:
                     meta["branch"] = _clean_branch(m.group(1))
+                m = re.match(r"\s*periode\s*:\s*(\d{1,2}/\d{1,2}/\d{4})\s*-\s*(\d{1,2}/\d{1,2}/\d{4})", str(v), re.I)
+                if m:
+                    a, b = (pd.to_datetime(x, format="%d/%m/%Y", errors="coerce") for x in m.groups())
+                    if pd.notna(a) and pd.notna(b):
+                        meta["period"] = [f"{a:%Y-%m-%d}", f"{b:%Y-%m-%d}"]
     return meta
+
+
+def _dates(s: pd.Series) -> pd.Series:
+    """Tanggal POS -> datetime. '01/12/2026' dibaca 1 Desember (hari dulu), bukan 12 Januari."""
+    dmy = s.astype(str).str.match(r"\s*\d{1,2}[/-]\d{1,2}[/-]\d{4}")
+    out = pd.to_datetime(s.where(~dmy), errors="coerce")
+    if dmy.any():
+        out = out.where(~dmy, pd.to_datetime(s.where(dmy).astype("string"), dayfirst=True, format="mixed", errors="coerce"))
+    return out
+
+
+def week_of(d: pd.Series) -> pd.Series:
+    """Minggu report: 1-7, 8-14, 15-21, 22-28, 29-akhir bulan -> 1..5."""
+    return (d.dt.day - 1) // 7 + 1
 
 
 def parse_detail(raw, hdr, name):
@@ -237,9 +258,10 @@ def parse_detail(raw, hdr, name):
     if "category" not in df.columns:
         df["category"] = "(tanpa kategori)"
     tmask = df["ts_raw"].astype(str).str.strip().str.upper().eq("TOTAL")
-    tot_disc = float(_num(df.loc[tmask, "disc_bill"]).sum()) if tmask.any() else 0.0
+    tot = df[tmask]
     df = df[~tmask].copy()
-    df["ts"] = pd.to_datetime(df["ts_raw"], errors="coerce")
+    n_rows = int(df["ts_raw"].notna().sum())
+    df["ts"] = _dates(df["ts_raw"])
     df = df.dropna(subset=["ts"])
     df = df[df["item"].notna()].copy()
     df["item"] = df["item"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
@@ -249,20 +271,33 @@ def parse_detail(raw, hdr, name):
         df[c] = _num(df[c])
     if df["total"].sum() == 0:
         df["total"] = df["sales"]
-    row_disc = float(df["disc_bill"].sum())
-    if row_disc > 0:
-        df["disc"] = df["disc_bill"]
-    else:  # diskon bill hanya ada di baris TOTAL -> bagi proporsional ke semua baris
-        s = float(df["sales"].sum())
-        df["disc"] = df["sales"] * (tot_disc / s) if (s > 0 and tot_disc > 0) else 0.0
-    df = df[["ts", "item", "category", "qty", "sales", "total", "disc"]].reset_index(drop=True)
-    return {"file": name, "kind": "detail", "df": df, "meta": _meta(raw, hdr)}
+    df["disc"] = df["disc_bill"]
+    for c in EXTRA:
+        df[c] = _num(df[c]) if c in df.columns else np.nan
+    # Diskon/void yang hanya ada di baris TOTAL dibagi proporsional ke semua baris. Totalnya tetap persis,
+    # tetapi pembagian per minggu hanya perkiraan bila 1 file memuat lebih dari 1 minggu -> ditandai `est`.
+    s = float(df["sales"].sum())
+    multi = len(set(zip(df["ts"].dt.to_period("M"), week_of(df["ts"])))) > 1
+    df["est"] = 0
+    for c, src in (("disc", "disc_bill"), ("void", "void"), ("disc_item", "disc_item")):
+        t = float(_num(tot[src]).sum()) if len(tot) and src in tot.columns else 0.0
+        if s > 0 and t != 0 and df[c].fillna(0).sum() == 0:
+            df[c] = df["sales"] * (t / s)
+            if multi:
+                df["est"] = 1
+    meta = _meta(raw, hdr)
+    meta["ctl"] = {"rows": n_rows, "read": len(df), "qty": float(df["qty"].sum()), "net": s - float(df["disc"].sum()),
+                   "t_qty": float(_num(tot["qty"]).sum()) if len(tot) else None,
+                   "t_net": float(_num(tot["sales"]).sum()) if len(tot) else None,
+                   "no_sec": bool(len(df) > 20 and (df["ts"].dt.second == 0).all())}
+    df = df[["ts", "item", "category", "qty", "sales", "total", "disc", *EXTRA, "est"]].reset_index(drop=True)
+    return {"file": name, "kind": "detail", "df": df, "meta": meta}
 
 
 def parse_summary(raw, hdr, name):
     df = _table_from(raw, hdr, SUMMARY_ALIASES)
     df = df[~df["date_raw"].astype(str).str.upper().str.contains("TOTAL", na=False)].copy()
-    df["date"] = pd.to_datetime(df["date_raw"].astype(str).str[:10], errors="coerce")
+    df["date"] = _dates(df["date_raw"].astype(str).str.strip().str[:10])
     df = df.dropna(subset=["date"])
     for c in ("item_sales", "net", "gross", "avg"):
         df[c] = _num(df[c]) if c in df.columns else 0.0
@@ -273,7 +308,7 @@ def parse_summary(raw, hdr, name):
     return {"file": name, "kind": "summary", "df": df, "meta": _meta(raw, hdr)}
 
 
-ARCHIVE_DETAIL = ["branch", "ts", "item", "category", "qty", "sales", "total", "disc"]
+ARCHIVE_DETAIL = ["branch", "ts", "item", "category", "qty", "sales", "total", "disc", *EXTRA, "est"]
 ARCHIVE_SUMMARY = ["branch", "date", "item_sales", "disc", "net", "gross", "bills"]
 
 
@@ -286,6 +321,8 @@ def parse_archive(raw, hdr, name):
         d = d.dropna(subset=["ts"])
         for c in ("qty", "sales", "total", "disc"):
             d[c] = _num(d[c])
+        for c in (*EXTRA, "est"):  # arsip lama belum punya kolom ini
+            d[c] = pd.to_numeric(d[c], errors="coerce") if c in d.columns else np.nan
         out.append({"file": name, "kind": "detail", "df": d[ARCHIVE_DETAIL].reset_index(drop=True),
                     "meta": {"fixed": True, "branch": "(arsip)"}})
     s = df[df["_tbl"] == "summary"].copy()
@@ -386,7 +423,8 @@ def _empty_det() -> pd.DataFrame:
     return pd.DataFrame({
         "branch": pd.Series(dtype=str), "ts": pd.Series(dtype="datetime64[ns]"), "item": pd.Series(dtype=str),
         "category": pd.Series(dtype=str), "qty": pd.Series(dtype=float), "sales": pd.Series(dtype=float),
-        "total": pd.Series(dtype=float), "disc": pd.Series(dtype=float), "_src": pd.Series(dtype=int),
+        "total": pd.Series(dtype=float), "disc": pd.Series(dtype=float),
+        **{c: pd.Series(dtype=float) for c in (*EXTRA, "est")}, "_src": pd.Series(dtype=int),
         "date": pd.Series(dtype="datetime64[ns]"), "hour": pd.Series(dtype=int), "dow": pd.Series(dtype=int),
         "month": pd.Series(dtype=str), "meal": pd.Series(dtype=str), "bill": pd.Series(dtype=int)})
 
@@ -406,6 +444,8 @@ class Data:
     months: list = field(default_factory=list)
     years: list = field(default_factory=list)
     categories: list = field(default_factory=list)
+    covered: set = field(default_factory=set)      # (cabang, tanggal) yang tercakup file, termasuk hari tutup
+    checks: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def make_bills(det: pd.DataFrame) -> pd.DataFrame:
@@ -459,9 +499,56 @@ def make_daily(det: pd.DataFrame, summ: pd.DataFrame):
     return d[DAILY_COLS].sort_values(["branch", "date"]).reset_index(drop=True), recon
 
 
+def _covered(p: dict, df: pd.DataFrame, dates: pd.Series) -> set:
+    """Hari yang tercakup 1 file. Hari tanpa transaksi di tengah periode = tutup, tetap tercakup."""
+    if not len(df):
+        return set()
+    if p["meta"].get("fixed"):  # arsip bisa berisi beberapa periode terpisah: hanya hari yang ada transaksinya
+        return set(zip(df["branch"], dates))
+    a, z = dates.min(), dates.max()
+    if p["meta"].get("period"):
+        a = min(a, pd.Timestamp(p["meta"]["period"][0]))
+    return {(b, d) for b in df["branch"].unique() for d in pd.date_range(a, z)}
+
+
+def _file_checks(p: dict, dates: pd.Series) -> list:
+    """Cocokkan isi yang terbaca dengan baris TOTAL & periode di file POS itu sendiri."""
+    c, out = p["meta"].get("ctl"), []
+    if not c:
+        return out
+
+    def add(what, got, want, ok):
+        out.append({"File": p["file"], "Cek": what, "Terbaca": got, "Seharusnya": want, "Hasil": "✅" if ok else "⚠️"})
+    add("Baris transaksi", c["read"], c["rows"], c["read"] == c["rows"])
+    if c["t_net"] is None:
+        add("Baris TOTAL", "tidak ada", "ada", False)
+    else:
+        add("Qty terjual = baris TOTAL", round(c["qty"]), round(c["t_qty"]), abs(c["qty"] - c["t_qty"]) < 1)
+        add("Net Sales = baris TOTAL", round(c["net"]), round(c["t_net"]), abs(c["net"] - c["t_net"]) < 1)
+    if p["meta"].get("period") and len(dates):
+        a, z = (pd.Timestamp(x) for x in p["meta"]["period"])
+        add("Tanggal sesuai Periode", f"{dates.min():%d/%m/%Y} – {dates.max():%d/%m/%Y}", f"{a:%d/%m/%Y} – {z:%d/%m/%Y}",
+            a <= dates.min() and dates.max() <= z)
+    if c["no_sec"]:
+        add("Jam transaksi sampai detik", "detik hilang", "ada detik", False)
+    return out
+
+
+def _overlap_checks(det: pd.DataFrame, names: list) -> list:
+    """Tanggal yang ada di >1 file dengan angka berbeda: yang dipakai file terakhir, beri tahu pengguna."""
+    g = det.groupby(["branch", "date", "_src"])["sales"].sum().reset_index()
+    out = []
+    for (_, d), x in g.groupby(["branch", "date"]):
+        if x["sales"].nunique() > 1:
+            x = x.sort_values("_src")
+            out.append({"File": names[int(x["_src"].iloc[-1])], "Cek": f"Tanggal {d:%d/%m/%Y} ada di {len(x)} file, angkanya beda",
+                        "Terbaca": round(x["sales"].iloc[-1]), "Seharusnya": round(x["sales"].iloc[0]), "Hasil": "⚠️"})
+    return out
+
+
 def build_data(parsed: list, branch_map: dict) -> Data:
     parsed = sorted(parsed, key=lambda p: 0 if p["meta"].get("fixed") else 1)  # arsip dulu; file baru menimpa
-    det_l, sum_l, files = [], [], []
+    det_l, sum_l, files, covered, checks = [], [], [], set(), []
     for i, p in enumerate(parsed):
         df = p["df"].copy()
         if "branch" not in df.columns:
@@ -469,12 +556,15 @@ def build_data(parsed: list, branch_map: dict) -> Data:
         df["_src"] = i
         (det_l if p["kind"] == "detail" else sum_l).append(df)
         dates = df["ts"].dt.normalize() if p["kind"] == "detail" else df["date"]
+        covered |= _covered(p, df, dates)
+        checks += _file_checks(p, dates)
         files.append({"File": p["file"], "Jenis": "Sales by Item" if p["kind"] == "detail" else "Summary Sales",
                       "Cabang": ", ".join(sorted(df["branch"].unique())), "Baris": len(df),
                       "Dari": dates.min().date() if len(df) else None, "Sampai": dates.max().date() if len(df) else None})
     det = pd.concat(det_l, ignore_index=True) if det_l else _empty_det()
     if len(det):
         det["date"] = det["ts"].dt.normalize()
+        checks += _overlap_checks(det, [p["file"] for p in parsed])
         last = det.groupby(["branch", "date"])["_src"].transform("max")
         det = det[det["_src"] == last].copy()
         det["hour"] = det["ts"].dt.hour
@@ -494,7 +584,8 @@ def build_data(parsed: list, branch_map: dict) -> Data:
     years = sorted({int(m[:4]) for m in months}, reverse=True)
     cats = sorted({ncat(c) for c in det["category"]}) if len(det) else []
     return Data(det=det, bills=bills, daily=daily, recon=recon, files=pd.DataFrame(files), summ=summ,
-                branches=branches, months=months, years=years, categories=cats)
+                branches=branches, months=months, years=years, categories=cats, covered=covered,
+                checks=pd.DataFrame(checks))
 
 
 def default_group_of(cat: str) -> str:
@@ -1496,6 +1587,9 @@ def render_info(ui, data):
     ui.table(data.files.astype(str), "files")
     ui.note(f"Total: {num(len(data.det))} baris item → {num(len(data.bills))} bill unik "
             f"(1 bill = timestamp yang sama sampai detik, per cabang).")
+    if len(data.checks):
+        ui.h3("Cek isi file vs baris TOTAL")
+        ui.table(data.checks, "checks")
     if len(data.recon):
         r = data.recon.copy()
         r["bulan"] = r["date"].dt.to_period("M").astype(str)

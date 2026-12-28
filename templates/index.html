@@ -64,7 +64,7 @@ details.t summary{cursor:pointer;padding:6px 0;color:#555}
   <label id="drop">
     <input type="file" id="files" multiple accept=".xlsx,.xls,.csv,.gz">
     📂 Tarik &amp; lepas semua file di sini, atau <b>pilih file</b><br>
-    <span class="muted">Sales by Item, Summary Sales, atau arsip .csv.gz. Boleh campur bulan &amp; cabang; jenis file dikenali otomatis.</span>
+    <span class="muted">Sales by Item, Summary Sales, arsip .csv.gz, dan template REPORT PERFORMANCE (.xlsx). Boleh campur; jenis file dikenali otomatis.</span>
   </label>
   <div id="status" class="muted" role="status"></div>
   <div id="errors" role="alert"></div>
@@ -106,7 +106,7 @@ details.t summary{cursor:pointer;padding:6px 0;color:#555}
 const BOOT = /*BOOT*/null;
 const LIMIT = 4.3 * 1024 * 1024;   // batas request Vercel 4,5 MB, sisakan ruang untuk header multipart
 const $ = id => document.getElementById(id);
-const S = {parts: [], branchMap: {}, ds: null, cfg: BOOT.cfg, tab: 'ringkasan', picks: {}, cache: new Map(), seq: 0, dsSeq: 0};
+const S = {parts: [], template: null, branchMap: {}, ds: null, cfg: BOOT.cfg, tab: 'ringkasan', picks: {}, cache: new Map(), seq: 0, dsSeq: 0};
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -142,8 +142,11 @@ async function post(url, body) {
     return check(r);
   }
 }
-function form(req, withParts) {
+function form(req, withParts, template) {
   const f = new FormData();
+  const size = (withParts ? S.parts.reduce((s, p) => s + p.blob.size, 0) : 0) + (template ? template.size : 0);
+  if (size > LIMIT) throw new Error(`Data + template ${mb(size)} melebihi batas 4,3 MB. Kecilkan foto di template atau kurangi file.`);
+  if (template) f.append('template', template, 'template.xlsx');
   if (withParts) {
     req = {...req, names: S.parts.map(p => p.name), branch_map: S.branchMap};
     for (const p of S.parts) f.append('parts', p.blob, 'part');
@@ -151,9 +154,9 @@ function form(req, withParts) {
   f.append('payload', JSON.stringify(req));
   return f;
 }
-async function call(url, req, forceParts) {
+async function call(url, req, forceParts, template) {
   const id = S.ds && S.ds.id;
-  const send = parts => post(url, form({...req, id}, parts));
+  const send = parts => post(url, form({...req, id}, parts, template));
   if (forceParts || !id) return send(true);
   try { return await send(false); }
   catch (e) { if (e.status !== 409) throw e; return send(true); }   // instance baru: kirim ulang datanya
@@ -173,6 +176,7 @@ async function parseFile(file) {
   const f = new FormData();
   f.append('file', body, 'upload'); f.append('name', file.name); f.append('gz', gz);
   const parts = await (await post('/api/parse', f)).json();
+  if (parts[0].kind === 'template') { S.template = {name: file.name, blob: body, snap: parts[0].snap}; S.tab = 'report'; renderTabs(); return; }
   const id = parts.map(p => p.blob).join('|');
   if (S.parts.some(p => p.src === id)) return;                       // file yang sama persis
   let name = file.name, n = 2;
@@ -204,7 +208,11 @@ function addFiles(list) {
 }
 async function refreshDataset() {
   const seq = ++S.dsSeq;
-  if (!S.parts.length) { S.ds = null; status(''); $('dash').hidden = $('fileBox').hidden = true; return; }
+  if (!S.parts.length) {
+    S.ds = null; $('dash').hidden = true; renderFiles();
+    status(S.template ? '✅ Template report terbaca. Sekarang upload file Sales by Item bulan itu (W1, W2, …).' : '');
+    return;
+  }
   const total = S.parts.reduce((s, p) => s + p.blob.size, 0);
   renderFiles();
   if (total > LIMIT) {
@@ -239,8 +247,9 @@ function syncCfg() {
 // ── Panel ──
 function renderFiles() {
   const names = [...new Set(S.parts.map(p => p.name))];
-  $('fileBox').hidden = false;
-  $('fileSum').textContent = `🏪 ${names.length} file terbaca — cabang tiap file`;
+  const t = S.template;
+  $('fileBox').hidden = !names.length && !t;
+  $('fileSum').textContent = `🏪 ${names.length} file data${t ? ' + 1 template report' : ''} — cabang tiap file`;
   $('fileList').replaceChildren(...names.map(n => {
     const ps = S.parts.filter(p => p.name === n), fixed = ps[0].fixed;
     const kind = fixed ? 'Arsip' : ps[0].kind === 'detail' ? 'Sales by Item' : 'Summary Sales';
@@ -255,6 +264,11 @@ function renderFiles() {
         $('errors').replaceChildren(); refreshDataset();
       }}, 'Hapus'));
   }));
+  if (t) $('fileList').append(el('div', {className: 'file'},
+    el('div', {className: 'n'}, t.name, el('div', {className: 'muted'}, 'Template report')),
+    el('span', {className: 'muted'}, 'Bulan ' + t.snap.month),
+    el('button', {className: 'btn', type: 'button', 'aria-label': 'Hapus ' + t.name,
+      onclick: () => { S.template = null; $('errors').replaceChildren(); refreshDataset(); }}, 'Hapus')));
 }
 const field = (label, input) => { input.setAttribute('aria-label', label); return el('label', {className: 'f'}, label, input); };
 const select = (opts, val, cb) => {
@@ -316,7 +330,7 @@ function renderTabs() {
 // ── Isi tab ──
 async function loadTab() {
   if (!S.ds) return;
-  const seq = ++S.seq, req = {cfg: S.cfg, tab: S.tab, picks: S.picks};
+  const seq = ++S.seq, req = {cfg: S.cfg, tab: S.tab, picks: S.picks, snap: S.tab === 'report' && S.template ? S.template.snap : null};
   const key = S.ds.id + JSON.stringify(req);
   const out = $('out');
   let res = S.cache.get(key);
@@ -345,6 +359,13 @@ const pick = (k, v) => { S.picks[k] = v; loadTab(); };
 function drawBlock(out, b) {
   if (b.t === 'h3') out.append(el('h3', {}, b.text));
   else if (b.t === 'note') out.append(el('p', {className: 'note'}, b.text));
+  else if (b.t === 'warn') out.append(el('div', {className: 'warn'}, b.text));
+  else if (b.t === 'report') {
+    if (b.template) out.append(
+      el('p', {}, el('button', {type: 'button', className: 'btn', disabled: !b.ready, onclick: e => download(e.target, 'report')}, '⬇️ Unduh report yang sudah terisi (.xlsx)')),
+      el('p', {className: 'note'}, 'Periksa tabel di bawah dulu. Saat file dibuka di Excel, klik "Enable Editing" supaya semua rumus dihitung ulang.'));
+    else out.append(el('p', {className: 'warn'}, '📄 Upload juga file REPORT PERFORMANCE SALES OUTLET (.xlsx) di kotak atas, lalu angka di bawah diisikan otomatis ke dalamnya.'));
+  }
   else if (b.t === 'cards') { const d = el('div'); d.innerHTML = b.html; out.append(d); }
   else if (b.t === 'table') out.append(...table(b.table));
   else if (b.t === 'one') out.append(el('div', {className: 'grid'}, field(b.label, select(b.options.map(o => [o, o]), b.value,
@@ -379,10 +400,11 @@ function table(t) {
 }
 
 // ── Unduh ──
-document.querySelectorAll('[data-export]').forEach(b => b.addEventListener('click', async () => {
+async function download(b, kind) {
   b.disabled = true; status('Menyiapkan unduhan…'); $('errors').replaceChildren();
   try {
-    const r = await call('/api/export/' + b.dataset.export, {cfg: S.cfg, offline: $('offline').checked});
+    const r = await call('/api/export/' + kind, {cfg: S.cfg, offline: $('offline').checked}, false,
+      kind === 'report' ? S.template.blob : undefined);
     const name = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition'))[1];
     const url = URL.createObjectURL(await r.blob());
     const a = el('a', {href: url, download: name});
@@ -390,7 +412,8 @@ document.querySelectorAll('[data-export]').forEach(b => b.addEventListener('clic
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) { fail(e.message); }
   b.disabled = false; status('');
-}));
+}
+document.querySelectorAll('[data-export]').forEach(b => b.addEventListener('click', () => download(b, b.dataset.export)));
 
 $('files').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
 for (const ev of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener(ev, e => {

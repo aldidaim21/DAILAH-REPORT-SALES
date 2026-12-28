@@ -31,6 +31,7 @@ from plotly.utils import PlotlyJSONEncoder
 from pydantic import BaseModel, Field, ValidationError
 
 import dailah as core
+import report
 
 app = FastAPI(title="DAILAH Sales Dashboard", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -69,6 +70,7 @@ class Req(BaseModel):
     tab: str = "ringkasan"
     picks: dict = {}
     offline: bool = False
+    snap: dict | None = None         # isi template report (hasil /api/parse), untuk pratinjau
 
 
 def _json(obj) -> Response:
@@ -180,12 +182,20 @@ def _context(data: core.Data, q: Cfg):
     return det, cfg, A, B, c, warn
 
 
+def _report_args(data: core.Data, req: Req, snap: dict | None) -> tuple:
+    """Argumen untuk report.plan / report.render. Bulan mengikuti template bila ada."""
+    q = req.cfg
+    det, cfg, *_ = _context(data, q)
+    month = snap["month"] if snap else (q.month if q.mode == "bulan" and q.month in data.months else data.months[0])
+    return data, det, cfg["branch"], month, cfg["excl"], snap
+
+
 # ── Halaman ──
 def _index() -> str:
     # Tag <script> plotly.js diambil dari paket plotly supaya versinya selalu cocok dengan server
     tag = re.search(r"<script[^>]*\ssrc=[^>]*></script>", go.Figure().to_html(include_plotlyjs="cdn")).group(0)
     boot = {
-        "tabs": {k: v[0] for k, v in core.TABS.items()},
+        "tabs": {**{k: v[0] for k, v in core.TABS.items()}, "report": "📄 Isi Report"},
         "kpis": {k: v[0] for k, v in core.KPI_DEFS.items()}, "kpiHelp": core.KPI_HELP,
         "groups": core.GROUP_ORDER, "allBranch": core.ALL_BRANCH, "defaultBranch": core.DEFAULT_BRANCH,
         "plotConfig": core.PLOT_CONFIG, "cfg": Cfg().model_dump(),
@@ -220,6 +230,8 @@ def parse(file: UploadFile = File(...), name: str = Form(...), gz: bool = Form(F
             raw = d.decompress(raw, MAX_RAW)
             if not d.eof:
                 raise ValueError(f"File '{name}' terlalu besar atau rusak.")
+        if name.lower().endswith((".xlsx", ".xlsm")) and report.is_template(raw):
+            return _json([{"kind": "template", "snap": report.read_template(raw)}])
         parsed = core.load_any(name, raw)
     except Exception as e:  # noqa: BLE001 - tampilkan alasan gagal baca ke pengguna
         msg = str(e) if isinstance(e, ValueError) else f"File '{name}' tidak bisa dibaca ({type(e).__name__})."
@@ -245,19 +257,38 @@ def dataset(payload: str = Form(...), parts: list[UploadFile] = File([])):
 @app.post("/api/tab")
 def tab(payload: str = Form(...), parts: list[UploadFile] = File([])):
     req = _parse_req(payload)
-    if req.tab not in core.TABS:
+    if req.tab not in core.TABS and req.tab != "report":
         raise HTTPException(404, "Tab tidak dikenal.")
     did, data, _ = _dataset(req, parts)
+    if req.tab == "report":
+        ui, args = core.JsonUI(), _report_args(data, req, req.snap)
+        report.render(ui, *args)
+        return _json({"id": did, "subtitle": f"{args[2]} | {core.month_label(args[3])}", "warn": None, "blocks": ui.blocks})
     det, cfg, A, B, c, warn = _context(data, req.cfg)
     blocks = core.render_tab(req.tab, req.picks, data, det, cfg, A, B, c)
     return _json({"id": did, "subtitle": c.subtitle, "warn": warn, "blocks": blocks})
 
 
 @app.post("/api/export/{kind}")
-def export(kind: Literal["arsip", "excel", "html"], payload: str = Form(...), parts: list[UploadFile] = File([])):
+def export(kind: Literal["arsip", "excel", "html", "report"], payload: str = Form(...),
+           parts: list[UploadFile] = File([]), template: UploadFile | None = File(None)):
     req = _parse_req(payload)
     _, data, _ = _dataset(req, parts)
-    if kind == "arsip":
+    if kind == "report":
+        if template is None:
+            raise HTTPException(422, "Upload dulu file template report (.xlsx).")
+        raw = template.file.read()
+        try:
+            args = _report_args(data, req, report.read_template(raw))
+            _, writes, _, err = report.plan(*args)
+            if err:
+                raise ValueError(err)
+            body = report.fill(raw, writes)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        name = f"REPORT_DAILAH_{args[3]}.xlsx"
+        mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif kind == "arsip":
         body, name, mime = core.export_archive(data), "arsip_dailah.csv.gz", "application/gzip"
     else:
         det, cfg, A, B, c, _ = _context(data, req.cfg)
